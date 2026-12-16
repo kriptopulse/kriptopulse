@@ -724,9 +724,14 @@ export function CoinDetail({
                   </div>
                 )}
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-400">Sinyal Güven Oranı</span>
+                  <span
+                    className="text-slate-400"
+                    title="İstatistiksel başarı olasılığı değildir; skorun nötr 50 seviyesinden uzaklığını gösterir."
+                  >
+                    Sinyal Puanı
+                  </span>
                   <span className="font-mono font-semibold text-amber-300 tabular-nums">
-                    %{analysis.confidence}
+                    {analysis.score}/100
                   </span>
                 </div>
               </div>
@@ -877,10 +882,10 @@ export function CoinDetail({
               </div>
             )}
 
-            {/* Realistic Backtest & Signal History */}
+            {/* Historical signal simulation */}
             <div className="rounded-2xl border border-slate-800/90 bg-slate-900/60 p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-white">Gerçekçi Backtest & Sinyaller</h2>
+                <h2 className="text-sm font-bold text-white">Geçmiş Sinyal Simülasyonu</h2>
                 <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300 tabular-nums">
                   {analysis.signals.length} sinyal
                 </span>
@@ -928,6 +933,10 @@ export function CoinDetail({
                   <span>Komisyon: %{analysis.backtest.feePercent}</span>
                 </div>
               </div>
+
+              <p className="text-[10px] leading-relaxed text-amber-200/70">
+                Bu geriye dönük simülasyon yalnızca AL işlemlerini değerlendirir; SAT sinyalleri short işlem olarak modellenmez. Sonuçlar gerçek işlem performansı veya gelecek başarı olasılığı değildir.
+              </p>
 
               <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
                 {analysis.signals.length === 0 && (

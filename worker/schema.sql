@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS signals_latest (
   breakout_alert TEXT,
   sparkline TEXT,
   updated_at INTEGER NOT NULL,
+  candle_time INTEGER,
   PRIMARY KEY (symbol, timeframe)
 );
 
@@ -52,6 +53,21 @@ CREATE TABLE IF NOT EXISTS scan_state (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS scan_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  status TEXT NOT NULL,
+  source TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER NOT NULL,
+  universe_count INTEGER NOT NULL DEFAULT 0,
+  scanned_count INTEGER NOT NULL DEFAULT 0,
+  failed_count INTEGER NOT NULL DEFAULT 0,
+  error_summary TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_scan_runs_finished
+  ON scan_runs (finished_at DESC);
 
 CREATE TABLE IF NOT EXISTS watchlist (
   symbol TEXT PRIMARY KEY,

@@ -18,8 +18,6 @@ export interface Env {
   SCAN_TIMEFRAMES?: string;
   BATCH_SIZE?: string;
   TOP_POOL_SIZE?: string;
-  TELEGRAM_BOT_TOKEN?: string;
-  TELEGRAM_CHAT_ID?: string;
   ADMIN_TOKEN?: string;
 }
 
@@ -117,45 +115,6 @@ async function fetchWorkerKlines(symbol: string, tf: Timeframe, limit: number): 
   }));
 }
 
-async function sendTelegramAlert(
-  env: Env,
-  symbol: string,
-  tf: Timeframe,
-  action: SignalAction,
-  score: number,
-  price: number,
-  reasons: string[]
-): Promise<void> {
-  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return;
-
-  const emoji = action.includes('BUY') ? '🟢' : '🔴';
-  const label =
-    action === 'STRONG_BUY'
-      ? 'GÜÇLÜ AL'
-      : action === 'BUY'
-      ? 'AL'
-      : action === 'STRONG_SELL'
-      ? 'GÜÇLÜ SAT'
-      : 'SAT';
-
-  const text = [
-    `${emoji} <b>KriptoPulse Sinyali: ${symbol} (${tf})</b>`,
-    `<b>Durum:</b> ${label} (Skor: ${score}/100)`,
-    `<b>Fiyat:</b> $${price}`,
-    `<b>Nedenler:</b> ${reasons.slice(0, 3).join(' • ')}`,
-  ].join('\n');
-
-  await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: env.TELEGRAM_CHAT_ID,
-      text,
-      parse_mode: 'HTML',
-    }),
-  }).catch(() => undefined);
-}
-
 const ALLOWED_TFS = new Set<Timeframe>(['5m', '15m', '1h', '4h', '1d', '1w']);
 
 function parseTimeframes(env: Env): Timeframe[] {
@@ -182,6 +141,12 @@ function getTfSeconds(tf: Timeframe): number {
     case '1w':
       return 604800;
   }
+}
+
+function onlyClosedCandles(candles: Candle[], tf: Timeframe): Candle[] {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const duration = getTfSeconds(tf);
+  return candles.filter((candle) => candle.time + duration <= nowSec);
 }
 
 function toDirection(action?: string | null): 'BUY' | 'SELL' | 'NEUTRAL' {
@@ -428,7 +393,7 @@ async function runBatchScan(
   let btcCandlesCached: Candle[] | null = null;
   try {
     btcCandlesCached = await fetchWorkerKlines('BTCUSDT', tf, 220);
-    btcContext = extractBtcContext(btcCandlesCached);
+    btcContext = extractBtcContext(onlyClosedCandles(btcCandlesCached, tf));
   } catch {
     // Continue without BTC context
   }
@@ -450,7 +415,7 @@ async function runBatchScan(
       let htfCtx: HigherTimeframeContext | null = null;
       if (htf !== tf) {
         try {
-          const htfCandles = await fetchWorkerKlines(symbol, htf, 100);
+          const htfCandles = onlyClosedCandles(await fetchWorkerKlines(symbol, htf, 100), htf);
           htfCtx = extractHigherTimeframeContext(htfCandles, htf);
         } catch {
           htfCtx = null;
@@ -466,8 +431,11 @@ async function runBatchScan(
         false
       );
 
-      const latestPrice = candles[candles.length - 1].close;
-      const sparkline = candles.slice(-24).map((c) => c.close);
+      const lastClosedIdx = Math.max(0, candles.length - 2);
+      const closedCandles = candles.slice(0, lastClosedIdx + 1);
+      const lastClosedCandle = closedCandles[closedCandles.length - 1];
+      const latestPrice = lastClosedCandle.close;
+      const sparkline = closedCandles.slice(-24).map((c) => c.close);
 
       const prevRow = await env.DB.prepare(
         `SELECT action FROM signals_latest WHERE symbol = ? AND timeframe = ?`
@@ -479,8 +447,8 @@ async function runBatchScan(
         `INSERT INTO signals_latest (
           symbol, timeframe, action, score, confidence, trend, regime,
           trend_strength, price, summary_reasons, mtf_trend, mtf_timeframe,
-          squeeze_active, breakout_alert, sparkline, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          squeeze_active, breakout_alert, sparkline, updated_at, candle_time
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(symbol, timeframe) DO UPDATE SET
           action = excluded.action,
           score = excluded.score,
@@ -495,7 +463,10 @@ async function runBatchScan(
           squeeze_active = excluded.squeeze_active,
           breakout_alert = excluded.breakout_alert,
           sparkline = excluded.sparkline,
-          updated_at = excluded.updated_at`
+          updated_at = excluded.updated_at,
+          candle_time = excluded.candle_time
+        WHERE signals_latest.candle_time IS NULL
+           OR signals_latest.candle_time < excluded.candle_time`
       )
         .bind(
           symbol,
@@ -513,14 +484,15 @@ async function runBatchScan(
           analysis.squeezeActive ? 1 : 0,
           analysis.breakoutAlert ?? null,
           JSON.stringify(sparkline),
-          nowSec
+          nowSec,
+          lastClosedCandle.time
         )
         .run();
 
       scanned += 1;
 
       // Resolve any open historical signals for this symbol/timeframe using fresh candles
-      await resolveOpenSignalsForSymbol(env.DB, symbol, tf, candles);
+      await resolveOpenSignalsForSymbol(env.DB, symbol, tf, closedCandles);
 
       // Hysteresis: only log new signal if direction changed (not BUY<->STRONG_BUY oscillation)
       // and no same-direction signal was logged in the last 4 bars
@@ -567,15 +539,6 @@ async function runBatchScan(
             )
             .run();
 
-          await sendTelegramAlert(
-            env,
-            symbol,
-            tf,
-            analysis.action,
-            analysis.score,
-            latestPrice,
-            analysis.summaryReasons
-          );
           alerts += 1;
         }
       }
@@ -630,14 +593,23 @@ export default {
 
     if (url.pathname === '/api/health') {
       const latest = await env.DB.prepare(
-        `SELECT MAX(updated_at) AS lastScanAt, COUNT(*) AS totalRows FROM signals_latest`
-      ).first<{ lastScanAt: number | null; totalRows: number }>();
+        `SELECT MAX(updated_at) AS lastScanAt, MAX(candle_time) AS lastCandleTime,
+                COUNT(*) AS totalRows FROM signals_latest`
+      ).first<{ lastScanAt: number | null; lastCandleTime: number | null; totalRows: number }>();
+      const latestRun = await env.DB.prepare(
+        `SELECT status, source, started_at AS startedAt, finished_at AS finishedAt,
+                universe_count AS universeCount, scanned_count AS scannedCount,
+                failed_count AS failedCount, error_summary AS errorSummary
+         FROM scan_runs ORDER BY finished_at DESC LIMIT 1`
+      ).first();
 
       return jsonResponse({
         ok: true,
         authRequired: Boolean(env.ADMIN_TOKEN),
         lastScanAt: latest?.lastScanAt ?? null,
+        lastCandleTime: latest?.lastCandleTime ?? null,
         totalRows: latest?.totalRows ?? 0,
+        latestRun: latestRun ?? null,
       });
     }
 
@@ -646,6 +618,56 @@ export default {
         protected: Boolean(env.ADMIN_TOKEN),
         authorized: isAuthorized(request, env),
       });
+    }
+
+    if (url.pathname === '/api/scan-run' && request.method === 'POST') {
+      if (!isAuthorized(request, env)) {
+        return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+      }
+      try {
+        const body = (await request.json()) as {
+          status?: string;
+          source?: string;
+          startedAt?: number;
+          finishedAt?: number;
+          universeCount?: number;
+          scannedCount?: number;
+          failedCount?: number;
+          errors?: string[];
+        };
+        const startedAt = Number(body.startedAt);
+        const finishedAt = Number(body.finishedAt);
+        const status = body.status === 'success' || body.status === 'partial' ? body.status : 'failed';
+        if (!Number.isFinite(startedAt) || !Number.isFinite(finishedAt) || finishedAt < startedAt) {
+          return jsonResponse({ ok: false, error: 'Invalid scan timestamps' }, 400);
+        }
+        const errorSummary = Array.isArray(body.errors)
+          ? body.errors.slice(0, 8).map((e) => String(e).slice(0, 180)).join(' | ').slice(0, 1200)
+          : null;
+        await env.DB.prepare(
+          `INSERT INTO scan_runs (
+            status, source, started_at, finished_at, universe_count,
+            scanned_count, failed_count, error_summary
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(
+          status,
+          String(body.source || 'github-actions').slice(0, 40),
+          Math.floor(startedAt),
+          Math.floor(finishedAt),
+          Math.max(0, Math.floor(Number(body.universeCount) || 0)),
+          Math.max(0, Math.floor(Number(body.scannedCount) || 0)),
+          Math.max(0, Math.floor(Number(body.failedCount) || 0)),
+          errorSummary
+        ).run();
+        await env.DB.prepare(
+          `DELETE FROM scan_runs WHERE id NOT IN (
+            SELECT id FROM scan_runs ORDER BY finished_at DESC LIMIT 500
+          )`
+        ).run();
+        return jsonResponse({ ok: true });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err instanceof Error ? err.message : 'Scan log failed' }, 500);
+      }
     }
 
     if (url.pathname === '/api/signals' && request.method === 'GET') {
@@ -1040,6 +1062,7 @@ export default {
             squeezeActive?: boolean;
             breakoutAlert?: string | null;
             sparkline?: number[];
+            candleTime?: number;
             slPrice?: number | null;
             tp1Price?: number | null;
             tp2Price?: number | null;
@@ -1070,8 +1093,8 @@ export default {
             `INSERT INTO signals_latest (
               symbol, timeframe, action, score, confidence, trend, regime,
               trend_strength, price, summary_reasons, mtf_trend, mtf_timeframe,
-              squeeze_active, breakout_alert, sparkline, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              squeeze_active, breakout_alert, sparkline, updated_at, candle_time
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(symbol, timeframe) DO UPDATE SET
               action = excluded.action,
               score = excluded.score,
@@ -1086,7 +1109,10 @@ export default {
               squeeze_active = excluded.squeeze_active,
               breakout_alert = excluded.breakout_alert,
               sparkline = excluded.sparkline,
-              updated_at = excluded.updated_at`
+              updated_at = excluded.updated_at,
+              candle_time = excluded.candle_time
+            WHERE signals_latest.candle_time IS NULL
+               OR signals_latest.candle_time < excluded.candle_time`
           )
             .bind(
               item.symbol,
@@ -1104,7 +1130,8 @@ export default {
               item.squeezeActive ? 1 : 0,
               item.breakoutAlert ?? null,
               JSON.stringify(item.sparkline || []),
-              nowSec
+              nowSec,
+              Number.isFinite(item.candleTime) ? item.candleTime : nowSec
             )
             .run();
 
@@ -1148,15 +1175,6 @@ export default {
                 )
                 .run();
 
-              await sendTelegramAlert(
-                env,
-                item.symbol,
-                tf,
-                item.action,
-                item.score,
-                item.price,
-                item.summaryReasons || []
-              );
               alerts += 1;
             } else if (!existingOpenOrRecent && newDir === prevDir) {
               // Self-heal: signal stayed active in signals_latest while missing from signal_history

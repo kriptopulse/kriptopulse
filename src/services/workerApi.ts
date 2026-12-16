@@ -71,6 +71,24 @@ export interface CloudSignalStats {
   >;
 }
 
+export interface CloudScanHealth {
+  ok: boolean;
+  authRequired: boolean;
+  lastScanAt: number | null;
+  lastCandleTime: number | null;
+  totalRows: number;
+  latestRun: {
+    status: 'success' | 'partial' | 'failed';
+    source: string;
+    startedAt: number;
+    finishedAt: number;
+    universeCount: number;
+    scannedCount: number;
+    failedCount: number;
+    errorSummary: string | null;
+  } | null;
+}
+
 function resolveWorkerBase(): string {
   const envUrl = (import.meta.env.VITE_WORKER_API_URL as string | undefined)?.replace(/\/+$/, '');
   if (envUrl) return envUrl;
@@ -124,6 +142,17 @@ export async function fetchAuthStatus(): Promise<{ protected: boolean; authorize
 
 export function isCloudWorkerConfigured(): boolean {
   return WORKER_BASE.length > 0;
+}
+
+export async function fetchCloudScanHealth(signal?: AbortSignal): Promise<CloudScanHealth | null> {
+  if (!WORKER_BASE) return null;
+  try {
+    const res = await fetch(`${WORKER_BASE}/api/health`, { signal });
+    if (!res.ok) return null;
+    return (await res.json()) as CloudScanHealth;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchCloudSignals(

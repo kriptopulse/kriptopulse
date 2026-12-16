@@ -76,7 +76,7 @@ const CLOUD_TIMEFRAMES = new Set<Timeframe>(['15m', '1h', '4h']);
 const STRATEGY_MODES: { value: StrategyMode; label: string; hint: string }[] = [
   { value: 'aggressive', label: 'Agresif', hint: 'Daha sık erken sinyal' },
   { value: 'balanced', label: 'Dengeli', hint: 'Önerilen çoklu onay' },
-  { value: 'conservative', label: 'Muhafazakar', hint: 'Sadece yüksek güvenli sinyaller' },
+  { value: 'conservative', label: 'Muhafazakar', hint: 'Daha yüksek sinyal eşiği' },
 ];
 
 export function MarketDashboard({
@@ -96,6 +96,7 @@ export function MarketDashboard({
     allCloudSignals,
     cloudHistory,
     cloudStats,
+    scanHealth,
     poolSymbols,
     setPoolSymbols,
     lastCloudSyncAt,
@@ -337,7 +338,6 @@ export function MarketDashboard({
       timeframe: Timeframe;
       action: SignalAction;
       score: number;
-      confidence: number;
       reasons: string[];
       mtfTimeframe?: Timeframe | null;
       timestamp?: number | null;
@@ -355,7 +355,6 @@ export function MarketDashboard({
           timeframe: analysis.timeframe,
           action: analysis.action,
           score: analysis.score,
-          confidence: analysis.confidence,
           reasons: analysis.summaryReasons,
           mtfTimeframe: analysis.mtfContext?.timeframe ?? null,
           timestamp: analysis.latestSignal?.time ?? null,
@@ -374,7 +373,6 @@ export function MarketDashboard({
           timeframe: c.timeframe,
           action: c.action,
           score: c.score,
-          confidence: c.confidence,
           reasons: c.summary_reasons,
           mtfTimeframe: c.mtf_timeframe,
           timestamp: c.updated_at,
@@ -495,9 +493,17 @@ export function MarketDashboard({
               </div>
             </div>
           ) : isCloudAuthoritative ? (
-            <p className="mt-2 text-xs text-sky-300/90">
-              Tek Merkez D1 • 60sn otomatik güncel
-              {lastCloudSyncAt ? ` (${formatTimestamp(lastCloudSyncAt)})` : ''}
+            <p className="mt-2 line-clamp-2 break-words text-xs text-sky-300/90" title={scanHealth?.latestRun?.errorSummary ?? undefined}>
+              Son tarama:{' '}
+              {scanHealth?.latestRun
+                ? `${Date.now() / 1000 - scanHealth.latestRun.finishedAt > 900 ? 'Gecikmeli • ' : ''}${scanHealth.latestRun.status === 'success' ? 'Başarılı' : scanHealth.latestRun.status === 'partial' ? 'Kısmi' : 'Hata'} • ${formatTimestamp(scanHealth.latestRun.finishedAt)} • ${scanHealth.latestRun.scannedCount}/${scanHealth.latestRun.universeCount} parite`
+                : 'henüz kayıt yok'}
+              {scanHealth?.latestRun?.failedCount ? ` • ${scanHealth.latestRun.failedCount} veri hatası` : ''}
+              {scanHealth?.latestRun?.errorSummary ? ` • ${scanHealth.latestRun.errorSummary}` : ''}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-400">
+              Son kapanmış mum: {scanHealth?.lastCandleTime ? formatTimestamp(scanHealth.lastCandleTime) : '—'}
+              {lastCloudSyncAt ? ` • Ekran yenilendi: ${formatTimestamp(lastCloudSyncAt)}` : ''}
             </p>
           ) : (
             <p className="mt-2 text-xs text-slate-400">
@@ -1111,7 +1117,7 @@ export function MarketDashboard({
 
                         <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
                           <span>
-                            Güven: %{entry.confidence}
+                            Skor: {entry.score}/100
                             {entry.mtfTimeframe ? ` • MTF ${entry.mtfTimeframe}` : ''}
                           </span>
                           <span>
@@ -1131,7 +1137,7 @@ export function MarketDashboard({
                 {cloudStats && (
                   <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3 space-y-2.5">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-white">Paper Trading ($1.000 / İşlem)</span>
+                      <span className="font-bold text-white">Sanal Sinyal Takibi ($1.000 / İşlem)</span>
                       <button
                         type="button"
                         onClick={async () => {
@@ -1192,6 +1198,9 @@ export function MarketDashboard({
                       </div>
                     </div>
 
+                    <p className="text-[10px] leading-relaxed text-amber-200/70">
+                      Sabit komisyon varsayımı ve AL/SAT yönlü sanal pozisyon modeli kullanır; gerçek Spot portföy performansı değildir.
+                    </p>
                     <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-800/70">
                       <span>
                         Başarı: <strong className="text-white">%{cloudStats.winRate}</strong> (

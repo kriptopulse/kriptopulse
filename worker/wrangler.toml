@@ -20,7 +20,3 @@ database_id = "0843a602-343b-4dd8-98bb-2ee5b5d6ae4e"
 [vars]
 SCAN_TIMEFRAMES = "15m,1h,4h"
 BATCH_SIZE = "5"
-
-# Opsiyonel Telegram Bildirimi için (wrangler secret put ile ekleyin):
-# npx wrangler secret put TELEGRAM_BOT_TOKEN
-# npx wrangler secret put TELEGRAM_CHAT_ID

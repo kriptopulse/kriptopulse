@@ -17,10 +17,12 @@ import {
   fetchCloudPool,
   fetchCloudSignals,
   fetchCloudStats,
+  fetchCloudScanHealth,
   isCloudWorkerConfigured,
   type CloudHistoryItem,
   type CloudSignalItem,
   type CloudSignalStats,
+  type CloudScanHealth,
 } from '../services/workerApi';
 
 interface MarketContextValue {
@@ -36,6 +38,7 @@ interface MarketContextValue {
   allCloudSignals: CloudSignalItem[];
   cloudHistory: CloudHistoryItem[];
   cloudStats: CloudSignalStats | null;
+  scanHealth: CloudScanHealth | null;
   poolSymbols: string[];
   setPoolSymbols: (syms: string[]) => void;
   lastCloudSyncAt: number | null;
@@ -56,6 +59,7 @@ export function MarketProvider({ children }: { children: ReactNode }) {
   const [allCloudSignals, setAllCloudSignals] = useState<CloudSignalItem[]>([]);
   const [cloudHistory, setCloudHistory] = useState<CloudHistoryItem[]>([]);
   const [cloudStats, setCloudStats] = useState<CloudSignalStats | null>(null);
+  const [scanHealth, setScanHealth] = useState<CloudScanHealth | null>(null);
   const [poolSymbols, setPoolSymbols] = useState<string[]>([]);
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
   const [cloudRefreshSeq, setCloudRefreshSeq] = useState(0);
@@ -128,8 +132,9 @@ export function MarketProvider({ children }: { children: ReactNode }) {
         fetchCloudHistory(undefined, 30, controller.signal),
         fetchCloudStats(controller.signal),
         fetchCloudPool(controller.signal),
+        fetchCloudScanHealth(controller.signal),
       ])
-        .then(([allSignals, history, stats, pool]) => {
+        .then(([allSignals, history, stats, pool, health]) => {
           if (!active) return;
           setAllCloudSignals(allSignals);
           const map: Record<string, CloudSignalItem> = {};
@@ -142,6 +147,7 @@ export function MarketProvider({ children }: { children: ReactNode }) {
           setCloudHistory(history);
           if (stats) setCloudStats(stats);
           if (pool) setPoolSymbols(pool);
+          if (health) setScanHealth(health);
           setLastCloudSyncAt(Math.floor(Date.now() / 1000));
         })
         .catch(() => undefined);
@@ -166,6 +172,7 @@ export function MarketProvider({ children }: { children: ReactNode }) {
     setAllCloudSignals([]);
     setCloudHistory([]);
     setCloudStats(null);
+    setScanHealth(null);
   }, []);
 
   const availableSymbols = tickers.map((t) => t.symbol);
@@ -185,6 +192,7 @@ export function MarketProvider({ children }: { children: ReactNode }) {
         allCloudSignals,
         cloudHistory,
         cloudStats,
+        scanHealth,
         poolSymbols,
         setPoolSymbols,
         lastCloudSyncAt,

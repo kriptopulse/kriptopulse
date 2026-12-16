@@ -2,14 +2,18 @@ name: Binance Signal Scanner
 
 on:
   schedule:
-    # :00/:15/:30/:45 yogunlugundan kacinmak icin kaydirilmis 15 dakikalik cron
-    - cron: '4,19,34,49 * * * *'
+    # GitHub Actions schedule minimum intervali: 5 dakika.
+    - cron: '2/5 * * * *'
   workflow_dispatch:
+
+concurrency:
+  group: binance-signal-scan
+  cancel-in-progress: false
 
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
