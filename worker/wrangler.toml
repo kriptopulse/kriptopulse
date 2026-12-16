@@ -1,0 +1,26 @@
+name = "kriptopulse-worker"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[assets]
+directory = "../dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+[triggers]
+# Her 1 dakikada bir otomatik tarama (30 coinlik havuz ~10 dakikada bir tamamen yenilenir)
+crons = ["*/1 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kriptopulse-db"
+database_id = "0843a602-343b-4dd8-98bb-2ee5b5d6ae4e"
+
+[vars]
+SCAN_TIMEFRAMES = "15m,1h,4h"
+BATCH_SIZE = "5"
+
+# Opsiyonel Telegram Bildirimi için (wrangler secret put ile ekleyin):
+# npx wrangler secret put TELEGRAM_BOT_TOKEN
+# npx wrangler secret put TELEGRAM_CHAT_ID
