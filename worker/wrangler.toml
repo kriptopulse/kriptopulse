@@ -8,9 +8,9 @@ binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
 
-[triggers]
-# Her 1 dakikada bir otomatik tarama (30 coinlik havuz ~10 dakikada bir tamamen yenilenir)
-crons = ["*/1 * * * *"]
+# Arka plan taramasi %100 Binance verisi icin GitHub Actions (.github/workflows/binance-scan.yml) uzerinden calisir.
+# [triggers]
+# crons = ["*/15 * * * *"]
 
 [[d1_databases]]
 binding = "DB"

@@ -26,6 +26,7 @@ export interface Env {
 const BINANCE_REST = [
   'https://data-api.binance.vision/api/v3',
   'https://api4.binance.com/api/v3',
+  'https://api.binance.com/api/v3',
 ];
 
 const TOP_USDT_POOL = [
@@ -95,110 +96,25 @@ async function fetchBinanceJson<T>(path: string): Promise<T> {
   throw new Error(errs.join(' | '));
 }
 
-function toOkxBar(tf: Timeframe): string {
-  switch (tf) {
-    case '5m':
-      return '5m';
-    case '15m':
-      return '15m';
-    case '1h':
-      return '1H';
-    case '4h':
-      return '4H';
-    case '1d':
-      return '1D';
-    case '1w':
-      return '1W';
-  }
-}
-
-async function fetchOkxKlines(symbol: string, tf: Timeframe, limit: number): Promise<Candle[]> {
-  const base = symbol.endsWith('USDT') ? symbol.slice(0, -4) : symbol;
-  const instId = `${base}-USDT`;
-  const url = `https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(
-    instId
-  )}&bar=${toOkxBar(tf)}&limit=${limit}`;
-  const res = await fetch(url, { headers: { Accept: 'application/json' } });
-  if (!res.ok) throw new Error(`OKX HTTP ${res.status}`);
-  const payload = (await res.json()) as { code: string; data?: string[][] };
-  if (payload.code !== '0' || !Array.isArray(payload.data) || payload.data.length === 0) {
-    throw new Error(`OKX empty (${payload.code})`);
-  }
-  return payload.data
-    .slice()
-    .reverse()
-    .map((k) => ({
-      time: Math.floor(Number(k[0]) / 1000),
-      open: Number(k[1]),
-      high: Number(k[2]),
-      low: Number(k[3]),
-      close: Number(k[4]),
-      volume: Number(k[5]),
-    }));
-}
-
-async function fetchGateKlines(symbol: string, tf: Timeframe, limit: number): Promise<Candle[]> {
-  const base = symbol.endsWith('USDT') ? symbol.slice(0, -4) : symbol;
-  const pair = `${base}_USDT`;
-  const interval = tf === '1w' ? '7d' : tf;
-  const url = `https://api.gateio.ws/api/v4/spot/candlesticks?currency_pair=${encodeURIComponent(
-    pair
-  )}&interval=${interval}&limit=${limit}`;
-  const res = await fetch(url, { headers: { Accept: 'application/json' } });
-  if (!res.ok) throw new Error(`Gate HTTP ${res.status}`);
-  const raw = (await res.json()) as string[][];
-  if (!Array.isArray(raw) || raw.length === 0) throw new Error('Gate empty');
-  return raw.map((k) => ({
-    time: Number(k[0]),
-    open: Number(k[5]),
-    high: Number(k[3]),
-    low: Number(k[4]),
-    close: Number(k[2]),
-    volume: Number(k[6]),
-  }));
-}
-
 type RawKline = [
   number, string, string, string, string, string,
   number, string, number, string, string, string
 ];
 
 async function fetchWorkerKlines(symbol: string, tf: Timeframe, limit: number): Promise<Candle[]> {
-  const errors: string[] = [];
-
-  // Cloudflare Worker egress IPs often get HTTP 403 from Binance WAF,
-  // so try OKX -> Gate.io -> Binance in order while strictly scanning Binance-listed symbols.
-  try {
-    return await fetchOkxKlines(symbol, tf, limit);
-  } catch (err) {
-    errors.push(err instanceof Error ? err.message : String(err));
-  }
-
-  try {
-    return await fetchGateKlines(symbol, tf, limit);
-  } catch (err) {
-    errors.push(err instanceof Error ? err.message : String(err));
-  }
-
-  try {
-    const raw = await fetchBinanceJson<RawKline[]>(
-      `/klines?symbol=${encodeURIComponent(symbol)}&interval=${tf}&limit=${limit}`
-    );
-    return raw.map((k) => ({
-      time: Math.floor(k[0] / 1000),
-      open: Number(k[1]),
-      high: Number(k[2]),
-      low: Number(k[3]),
-      close: Number(k[4]),
-      volume: Number(k[5]),
-      trades: Number(k[8]) || 0,
-      takerBuyVolume: Number(k[9]) || 0,
-    }));
-  } catch (err) {
-    errors.push(err instanceof Error ? err.message : String(err));
-  }
-
-  throw new Error(errors.join(' | '));
+  const raw = await fetchBinanceJson<RawKline[]>(
+    `/klines?symbol=${encodeURIComponent(symbol)}&interval=${tf}&limit=${limit}`
+  );
+  return raw.map((k) => ({
+    time: Math.floor(k[0] / 1000),
+    open: Number(k[1]),
+    high: Number(k[2]),
+    low: Number(k[3]),
+    close: Number(k[4]),
+    volume: Number(k[5]),
+    trades: Number(k[8]) || 0,
+    takerBuyVolume: Number(k[9]) || 0,
+  }));
 }
 
 async function sendTelegramAlert(
