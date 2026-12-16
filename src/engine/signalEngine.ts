@@ -343,7 +343,7 @@ function computeBacktest(
 
     const entryPrice = candles[i].close;
     const atr = atrSeries[i] ?? entryPrice * 0.02;
-    const stopLoss = Math.max(0, entryPrice - atr * 1.5);
+    const stopLoss = Math.max(0, entryPrice - atr * 2.2);
     const takeProfit = entryPrice + atr * 2.5;
 
     let exitPrice = candles[candles.length - 1].close;
@@ -850,20 +850,22 @@ export function analyzeCandles(
     },
   ];
 
-  // ATR-based Risk Levels
-  const lastAtr = atr[lastIdx];
+  // ATR-based Risk Levels (computed from signal bar with 2.2x ATR SL to survive normal crypto wicks)
+  const refIdx = evalIdx >= 0 ? evalIdx : lastIdx;
+  const refClose = closes[refIdx] ?? lastClose;
+  const lastAtr = atr[refIdx] ?? atr[lastIdx];
   let riskLevels: RiskLevels | null = null;
-  if (lastAtr !== null && lastClose > 0) {
+  if (lastAtr !== null && refClose > 0) {
     const isBearish = action === 'SELL' || action === 'STRONG_SELL';
-    const stopLoss = isBearish ? lastClose + lastAtr * 1.5 : Math.max(0, lastClose - lastAtr * 1.5);
-    const takeProfit1 = isBearish ? Math.max(0, lastClose - lastAtr * 2.0) : lastClose + lastAtr * 2.0;
-    const takeProfit2 = isBearish ? Math.max(0, lastClose - lastAtr * 3.5) : lastClose + lastAtr * 3.5;
+    const stopLoss = isBearish ? refClose + lastAtr * 2.2 : Math.max(0, refClose - lastAtr * 2.2);
+    const takeProfit1 = isBearish ? Math.max(0, refClose - lastAtr * 2.0) : refClose + lastAtr * 2.0;
+    const takeProfit2 = isBearish ? Math.max(0, refClose - lastAtr * 3.5) : refClose + lastAtr * 3.5;
     riskLevels = {
       atr: lastAtr,
       stopLoss,
       takeProfit1,
       takeProfit2,
-      riskRewardRatio: Number((2.0 / 1.5).toFixed(2)),
+      riskRewardRatio: Number((2.0 / 2.2).toFixed(2)),
     };
   }
 

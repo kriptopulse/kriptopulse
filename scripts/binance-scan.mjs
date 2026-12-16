@@ -198,6 +198,9 @@ async function main() {
         false
       );
 
+      const closedIdx = candles.length >= 2 ? candles.length - 2 : candles.length - 1;
+      const signalPrice = candles[closedIdx].close;
+
       ingestItems.push({
         symbol: sym,
         action: analysis.action,
@@ -206,7 +209,7 @@ async function main() {
         trend: analysis.trend,
         regime: analysis.regime,
         trendStrength: analysis.trendStrength,
-        price: candles[candles.length - 1].close,
+        price: signalPrice,
         summaryReasons: analysis.summaryReasons,
         mtfTrend: analysis.mtfContext?.trend ?? null,
         mtfTimeframe: analysis.mtfContext?.timeframe ?? null,

@@ -190,6 +190,22 @@ function toDirection(action?: string | null): 'BUY' | 'SELL' | 'NEUTRAL' {
   return 'NEUTRAL';
 }
 
+function shouldOpenPaperTrade(
+  tf: Timeframe,
+  newDir: 'BUY' | 'SELL' | 'NEUTRAL',
+  mtfTrend?: string | null,
+  trendStrength = 0
+): boolean {
+  if (newDir === 'NEUTRAL') return false;
+  // Filter 3: Paper Trading focused on 1h & 4h with ADX >= 20 (avoid 15m & choppy sideways noise)
+  if (tf !== '1h' && tf !== '4h') return false;
+  if (trendStrength < 20) return false;
+  // Filter 2: Do not open counter-trend Paper Trades against higher timeframe
+  if (newDir === 'BUY' && mtfTrend === 'DOWNTREND') return false;
+  if (newDir === 'SELL' && mtfTrend === 'UPTREND') return false;
+  return true;
+}
+
 async function resolveOpenSignalsForSymbol(
   db: D1Database,
   symbol: string,
@@ -227,59 +243,90 @@ async function resolveOpenSignalsForSymbol(
     if (dir === 'NEUTRAL') continue;
 
     const posSize = Number(row.position_size_usd) || 1000;
-    const sl = row.sl_price ?? (dir === 'BUY' ? row.price * 0.97 : row.price * 1.03);
-    const tp1 = row.tp1_price ?? (dir === 'BUY' ? row.price * 1.04 : row.price * 0.96);
-    const tp2 = row.tp2_price ?? (dir === 'BUY' ? row.price * 1.07 : row.price * 0.93);
+    const sl = row.sl_price ?? (dir === 'BUY' ? row.price * 0.96 : row.price * 1.04);
+    const tp1 = row.tp1_price ?? (dir === 'BUY' ? row.price * 1.035 : row.price * 0.965);
+    const tp2 = row.tp2_price ?? (dir === 'BUY' ? row.price * 1.065 : row.price * 0.935);
+    const breakevenSl = dir === 'BUY' ? row.price * 1.0025 : row.price * 0.9975;
 
     let status: string | null = null;
     let exitPrice: number | null = null;
+    let tp1Taken = false;
 
     const futureBars = candles.filter((c) => c.time > row.created_at);
     for (const bar of futureBars) {
       if (dir === 'BUY') {
-        if (bar.low <= sl) {
-          status = 'SL_HIT';
-          exitPrice = sl;
-          break;
-        }
-        if (bar.high >= tp2) {
-          status = 'TP2_HIT';
-          exitPrice = tp2;
-          break;
-        }
-        if (bar.high >= tp1) {
-          status = 'TP1_HIT';
-          exitPrice = tp1;
+        if (!tp1Taken) {
+          if (bar.low <= sl) {
+            status = 'SL_HIT';
+            exitPrice = sl;
+            break;
+          }
+          if (bar.high >= tp2) {
+            tp1Taken = true;
+            status = 'TP2_HIT';
+            exitPrice = tp2;
+            break;
+          }
+          if (bar.high >= tp1) {
+            // Take 50% profit at TP1 and move Stop-Loss to Breakeven for the remaining 50%
+            tp1Taken = true;
+          }
+        } else {
+          if (bar.high >= tp2) {
+            status = 'TP2_HIT';
+            exitPrice = tp2;
+            break;
+          }
+          if (bar.low <= breakevenSl) {
+            status = 'TP1_HIT';
+            exitPrice = breakevenSl;
+            break;
+          }
         }
       } else {
-        if (bar.high >= sl) {
-          status = 'SL_HIT';
-          exitPrice = sl;
-          break;
-        }
-        if (bar.low <= tp2) {
-          status = 'TP2_HIT';
-          exitPrice = tp2;
-          break;
-        }
-        if (bar.low <= tp1) {
-          status = 'TP1_HIT';
-          exitPrice = tp1;
+        if (!tp1Taken) {
+          if (bar.high >= sl) {
+            status = 'SL_HIT';
+            exitPrice = sl;
+            break;
+          }
+          if (bar.low <= tp2) {
+            tp1Taken = true;
+            status = 'TP2_HIT';
+            exitPrice = tp2;
+            break;
+          }
+          if (bar.low <= tp1) {
+            tp1Taken = true;
+          }
+        } else {
+          if (bar.low <= tp2) {
+            status = 'TP2_HIT';
+            exitPrice = tp2;
+            break;
+          }
+          if (bar.high >= breakevenSl) {
+            status = 'TP1_HIT';
+            exitPrice = breakevenSl;
+            break;
+          }
         }
       }
     }
 
     // Expire signal after 72 bars if still open
     if (!status && nowSec - row.created_at >= tfSec * 72) {
-      status = 'EXPIRED';
+      status = tp1Taken ? 'TP1_HIT' : 'EXPIRED';
       exitPrice = latestClose;
     }
 
+    const calcPct = (p: number) =>
+      dir === 'BUY' ? ((p - row.price) / row.price) * 100 : ((row.price - p) / row.price) * 100;
+
     if (status && exitPrice !== null) {
-      const rawPct =
-        dir === 'BUY'
-          ? ((exitPrice - row.price) / row.price) * 100
-          : ((row.price - exitPrice) / row.price) * 100;
+      const rawPct = tp1Taken
+        ? 0.5 * calcPct(tp1) + 0.5 * calcPct(exitPrice)
+        : calcPct(exitPrice);
       const netPct = Number((rawPct - 0.2).toFixed(2));
       const pnlUsd = Number(((posSize * netPct) / 100).toFixed(2));
 
@@ -292,11 +339,10 @@ async function resolveOpenSignalsForSymbol(
         .bind(status, exitPrice, exitPrice, netPct, pnlUsd, nowSec, row.id)
         .run();
     } else {
-      // Update live floating Paper Trading PnL for OPEN trade
-      const rawPct =
-        dir === 'BUY'
-          ? ((latestClose - row.price) / row.price) * 100
-          : ((row.price - latestClose) / row.price) * 100;
+      // Live floating Paper Trading PnL (50% locked at TP1 if hit + 50% at latestClose)
+      const rawPct = tp1Taken
+        ? 0.5 * calcPct(tp1) + 0.5 * calcPct(latestClose)
+        : calcPct(latestClose);
       const netPct = Number((rawPct - 0.2).toFixed(2));
       const pnlUsd = Number(((posSize * netPct) / 100).toFixed(2));
 
@@ -484,7 +530,10 @@ async function runBatchScan(
       const prevDir = toDirection(prevRow?.action);
       const cooldownSec = getTfSeconds(tf) * 4;
 
-      if (newDir !== 'NEUTRAL' && newDir !== prevDir) {
+      if (
+        shouldOpenPaperTrade(tf, newDir, analysis.mtfContext?.trend, analysis.trendStrength) &&
+        newDir !== prevDir
+      ) {
         const recentSame = await env.DB.prepare(
           `SELECT id FROM signal_history
            WHERE symbol = ? AND timeframe = ? AND created_at > ?
@@ -1063,7 +1112,10 @@ export default {
           const newDir = toDirection(item.action);
           const prevDir = toDirection(prevRow?.action);
 
-          if (newDir !== 'NEUTRAL' && newDir !== prevDir) {
+          if (
+            shouldOpenPaperTrade(tf, newDir, item.mtfTrend, item.trendStrength) &&
+            newDir !== prevDir
+          ) {
             const recentSame = await env.DB.prepare(
               `SELECT id FROM signal_history
                WHERE symbol = ? AND timeframe = ? AND created_at > ?
