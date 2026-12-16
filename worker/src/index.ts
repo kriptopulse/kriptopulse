@@ -197,10 +197,8 @@ function shouldOpenPaperTrade(
   trendStrength = 0
 ): boolean {
   if (newDir === 'NEUTRAL') return false;
-  // Filter 3: Paper Trading focused on 1h & 4h with ADX >= 20 (avoid 15m & choppy sideways noise)
-  if (tf !== '1h' && tf !== '4h') return false;
+  if (!ALLOWED_TFS.has(tf)) return false;
   if (trendStrength < 20) return false;
-  // Filter 2: Do not open counter-trend Paper Trades against higher timeframe
   if (newDir === 'BUY' && mtfTrend === 'DOWNTREND') return false;
   if (newDir === 'SELL' && mtfTrend === 'UPTREND') return false;
   return true;
@@ -652,11 +650,16 @@ export default {
 
     if (url.pathname === '/api/signals' && request.method === 'GET') {
       const tf = url.searchParams.get('timeframe') || env.SCAN_TIMEFRAME || '1h';
-      const rows = await env.DB.prepare(
-        `SELECT * FROM signals_latest WHERE timeframe = ? ORDER BY ABS(score - 50) DESC, updated_at DESC`
-      )
-        .bind(tf)
-        .all();
+      const rows =
+        tf === 'all'
+          ? await env.DB.prepare(
+              `SELECT * FROM signals_latest ORDER BY ABS(score - 50) DESC, updated_at DESC`
+            ).all()
+          : await env.DB.prepare(
+              `SELECT * FROM signals_latest WHERE timeframe = ? ORDER BY ABS(score - 50) DESC, updated_at DESC`
+            )
+              .bind(tf)
+              .all();
 
       const items = (rows.results || []).map((r) => ({
         ...r,

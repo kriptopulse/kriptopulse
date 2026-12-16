@@ -673,6 +673,21 @@ export function analyzeCandles(
     action = 'NEUTRAL';
   }
 
+  // Enforce unified signal quality rule (same across Live, CoinDetail and Paper Trading):
+  // 1) Require ADX >= 20 (avoid sideways chop)
+  // 2) Require higher-timeframe (MTF) non-opposing trend
+  const lastIdx = candles.length - 1;
+  const currentAdx = adxSeries[lastIdx] ?? calculateADX(candles, 14);
+  if (currentAdx < 20) {
+    action = 'NEUTRAL';
+  } else if (mtf) {
+    if ((action === 'BUY' || action === 'STRONG_BUY') && mtf.trend === 'DOWNTREND') {
+      action = 'NEUTRAL';
+    } else if ((action === 'SELL' || action === 'STRONG_SELL') && mtf.trend === 'UPTREND') {
+      action = 'NEUTRAL';
+    }
+  }
+
   // Check if live unclosed bar is forming a new signal
   let formingSignal: FormingSignal | null = null;
   const liveIdx = candles.length - 1;
@@ -701,7 +716,6 @@ export function analyzeCandles(
   const confidence = Math.min(98, Math.max(20, Math.round(Math.abs(adjustedScore - 50) * 2)));
 
   // Trend & Market Regime Classification
-  const lastIdx = candles.length - 1;
   const lastClose = closes[lastIdx] ?? 0;
   const lastE20 = ema20[lastIdx];
   const lastE50 = ema50[lastIdx];

@@ -33,6 +33,7 @@ interface MarketContextValue {
   cloudTimeframe: Timeframe;
   setCloudTimeframe: (tf: Timeframe) => void;
   cloudSignalsMap: Record<string, CloudSignalItem>;
+  allCloudSignals: CloudSignalItem[];
   cloudHistory: CloudHistoryItem[];
   cloudStats: CloudSignalStats | null;
   poolSymbols: string[];
@@ -52,6 +53,7 @@ export function MarketProvider({ children }: { children: ReactNode }) {
 
   const [cloudTimeframe, setCloudTimeframe] = useState<Timeframe>('1h');
   const [cloudSignalsMap, setCloudSignalsMap] = useState<Record<string, CloudSignalItem>>({});
+  const [allCloudSignals, setAllCloudSignals] = useState<CloudSignalItem[]>([]);
   const [cloudHistory, setCloudHistory] = useState<CloudHistoryItem[]>([]);
   const [cloudStats, setCloudStats] = useState<CloudSignalStats | null>(null);
   const [poolSymbols, setPoolSymbols] = useState<string[]>([]);
@@ -122,16 +124,19 @@ export function MarketProvider({ children }: { children: ReactNode }) {
       controller = new AbortController();
 
       Promise.all([
-        fetchCloudSignals(cloudTimeframe, controller.signal),
+        fetchCloudSignals('all', controller.signal),
         fetchCloudHistory(undefined, 30, controller.signal),
         fetchCloudStats(controller.signal),
         fetchCloudPool(controller.signal),
       ])
-        .then(([signals, history, stats, pool]) => {
+        .then(([allSignals, history, stats, pool]) => {
           if (!active) return;
+          setAllCloudSignals(allSignals);
           const map: Record<string, CloudSignalItem> = {};
-          for (const item of signals) {
-            map[item.symbol] = item;
+          for (const item of allSignals) {
+            if (item.timeframe === cloudTimeframe) {
+              map[item.symbol] = item;
+            }
           }
           setCloudSignalsMap(map);
           setCloudHistory(history);
@@ -158,6 +163,7 @@ export function MarketProvider({ children }: { children: ReactNode }) {
 
   const clearCloudCacheState = useCallback(() => {
     setCloudSignalsMap({});
+    setAllCloudSignals([]);
     setCloudHistory([]);
     setCloudStats(null);
   }, []);
@@ -176,6 +182,7 @@ export function MarketProvider({ children }: { children: ReactNode }) {
         cloudTimeframe,
         setCloudTimeframe,
         cloudSignalsMap,
+        allCloudSignals,
         cloudHistory,
         cloudStats,
         poolSymbols,

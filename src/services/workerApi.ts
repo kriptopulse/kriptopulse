@@ -127,7 +127,7 @@ export function isCloudWorkerConfigured(): boolean {
 }
 
 export async function fetchCloudSignals(
-  timeframe: Timeframe,
+  timeframe: Timeframe | 'all',
   signal?: AbortSignal
 ): Promise<CloudSignalItem[]> {
   if (!WORKER_BASE) return [];

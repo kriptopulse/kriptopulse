@@ -93,6 +93,7 @@ export function MarketDashboard({
     cloudTimeframe,
     setCloudTimeframe,
     cloudSignalsMap,
+    allCloudSignals,
     cloudHistory,
     cloudStats,
     poolSymbols,
@@ -111,6 +112,7 @@ export function MarketDashboard({
 
   const [scannedMap, setScannedMap] = useState<Record<string, ScannedCoinData>>({});
   const [sidebarTab, setSidebarTab] = useState<'live' | 'history'>('live');
+  const [liveTfFilter, setLiveTfFilter] = useState<'all' | '15m' | '1h' | '4h'>('all');
   const [showPoolManager, setShowPoolManager] = useState(false);
   const [poolInput, setPoolInput] = useState('');
   const [poolFeedback, setPoolFeedback] = useState<string | null>(null);
@@ -330,7 +332,9 @@ export function MarketDashboard({
 
   const activeSignalsFeed = useMemo(() => {
     const entries: Array<{
+      key: string;
       symbol: string;
+      timeframe: Timeframe;
       action: SignalAction;
       score: number;
       confidence: number;
@@ -342,10 +346,13 @@ export function MarketDashboard({
 
     const seen = new Set<string>();
     for (const { analysis } of Object.values(scannedMap)) {
-      seen.add(analysis.symbol);
+      const k = `${analysis.symbol}:${analysis.timeframe}`;
+      seen.add(k);
       if (analysis.action !== 'NEUTRAL') {
         entries.push({
+          key: k,
           symbol: analysis.symbol,
+          timeframe: analysis.timeframe,
           action: analysis.action,
           score: analysis.score,
           confidence: analysis.confidence,
@@ -357,11 +364,14 @@ export function MarketDashboard({
       }
     }
 
-    for (const c of Object.values(cloudSignalsMap)) {
-      if (seen.has(c.symbol)) continue;
+    for (const c of allCloudSignals) {
+      const k = `${c.symbol}:${c.timeframe}`;
+      if (seen.has(k)) continue;
       if (c.action !== 'NEUTRAL') {
         entries.push({
+          key: k,
           symbol: c.symbol,
+          timeframe: c.timeframe,
           action: c.action,
           score: c.score,
           confidence: c.confidence,
@@ -379,9 +389,10 @@ export function MarketDashboard({
     }
 
     return entries
+      .filter((e) => (liveTfFilter === 'all' ? true : e.timeframe === liveTfFilter))
       .sort((a, b) => Math.abs(b.score - 50) - Math.abs(a.score - 50))
-      .slice(0, 10);
-  }, [scannedMap, cloudSignalsMap]);
+      .slice(0, 15);
+  }, [scannedMap, allCloudSignals, liveTfFilter]);
 
   const displayedTickers = useMemo(() => {
     const q = searchQuery.trim().toUpperCase();
@@ -1018,7 +1029,7 @@ export function MarketDashboard({
                   }`}
                 >
                   <Flame size={13} />
-                  Canlı ({timeframe})
+                  Canlı Sinyaller
                 </button>
                 <button
                   onClick={() => setSidebarTab('history')}
@@ -1036,52 +1047,83 @@ export function MarketDashboard({
 
             {sidebarTab === 'live' ? (
               <div className="space-y-2.5">
-                {activeSignalsFeed.length === 0 && (
-                  <p className="py-6 text-center text-xs text-slate-400">
-                    {scanProgress
-                      ? 'Sinyaller hesaplanıyor...'
-                      : 'Seçili hassasiyette aktif güçlü sinyal bulunamadı.'}
-                  </p>
-                )}
-
-                {activeSignalsFeed.map((entry) => {
-                  const ticker = tickers.find((t) => t.symbol === entry.symbol);
-                  return (
+                <div className="flex items-center gap-1 rounded-lg border border-slate-800/80 bg-slate-950/60 p-0.5">
+                  {(
+                    [
+                      { id: 'all', label: 'Tümü' },
+                      { id: '15m', label: '15dk' },
+                      { id: '1h', label: '1S' },
+                      { id: '4h', label: '4S' },
+                    ] as const
+                  ).map((f) => (
                     <button
-                      key={entry.symbol}
-                      onClick={() => openCoinDetail(entry.symbol)}
-                      className="w-full text-left rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 hover:border-amber-400/40 hover:bg-slate-900/90 transition-all"
+                      key={f.id}
+                      type="button"
+                      onClick={() => setLiveTfFilter(f.id)}
+                      className={`flex-1 rounded-md py-1 text-[11px] font-semibold transition-colors ${
+                        liveTfFilter === f.id
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-sm text-white">
-                            {entry.symbol.replace('USDT', '')}
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                  {activeSignalsFeed.length === 0 && (
+                    <p className="py-6 text-center text-xs text-slate-400">
+                      {scanProgress
+                        ? 'Sinyaller hesaplanıyor...'
+                        : 'Bu filtrede aktif güçlü sinyal bulunamadı.'}
+                    </p>
+                  )}
+
+                  {activeSignalsFeed.map((entry) => {
+                    const ticker = tickers.find((t) => t.symbol === entry.symbol);
+                    return (
+                      <button
+                        key={entry.key}
+                        onClick={() =>
+                          navigate(`/coin/${entry.symbol}?tf=${entry.timeframe}&mode=${strategyMode}`)
+                        }
+                        className="w-full text-left rounded-xl border border-slate-800/80 bg-slate-950/60 p-3 hover:border-amber-400/40 hover:bg-slate-900/90 transition-all"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-sm text-white">
+                              {entry.symbol.replace('USDT', '')}
+                            </span>
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                              {entry.timeframe}
+                            </span>
+                            <span className="text-xs font-mono text-slate-400 tabular-nums">
+                              {ticker ? `$${formatPrice(ticker.lastPrice)}` : ''}
+                            </span>
+                          </div>
+                          <SignalBadge action={entry.action} />
+                        </div>
+
+                        <p className="mt-1.5 text-xs text-slate-300 line-clamp-2">
+                          {entry.reasons.slice(0, 2).join(' • ')}
+                        </p>
+
+                        <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+                          <span>
+                            Güven: %{entry.confidence}
+                            {entry.mtfTimeframe ? ` • MTF ${entry.mtfTimeframe}` : ''}
                           </span>
-                          <span className="text-xs font-mono text-slate-400 tabular-nums">
-                            {ticker ? `$${formatPrice(ticker.lastPrice)}` : ''}
+                          <span>
+                            {entry.timestamp
+                              ? formatTimestamp(entry.timestamp)
+                              : entry.trendLabel}
                           </span>
                         </div>
-                        <SignalBadge action={entry.action} />
-                      </div>
-
-                      <p className="mt-1.5 text-xs text-slate-300 line-clamp-2">
-                        {entry.reasons.slice(0, 2).join(' • ')}
-                      </p>
-
-                      <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
-                        <span>
-                          Güven: %{entry.confidence}
-                          {entry.mtfTimeframe ? ` • ${entry.mtfTimeframe}` : ''}
-                        </span>
-                        <span>
-                          {entry.timestamp
-                            ? formatTimestamp(entry.timestamp)
-                            : entry.trendLabel}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             ) : (
               <div className="space-y-3">
