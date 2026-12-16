@@ -2,8 +2,8 @@ name: Binance Signal Scanner
 
 on:
   schedule:
-    # Her 15 dakikada bir %100 Binance verisiyle D1 guncellemesi (Private repolarda aylik ~570 dk / 2000 dk limit)
-    - cron: '*/15 * * * *'
+    # :00/:15/:30/:45 yogunlugundan kacinmak icin kaydirilmis 15 dakikalik cron
+    - cron: '4,19,34,49 * * * *'
   workflow_dispatch:
 
 jobs:

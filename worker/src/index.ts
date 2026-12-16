@@ -1115,19 +1115,17 @@ export default {
           const newDir = toDirection(item.action);
           const prevDir = toDirection(prevRow?.action);
 
-          if (
-            shouldOpenPaperTrade(tf, newDir, item.mtfTrend, item.trendStrength) &&
-            newDir !== prevDir
-          ) {
-            const recentSame = await env.DB.prepare(
+          if (shouldOpenPaperTrade(tf, newDir, item.mtfTrend, item.trendStrength)) {
+            const existingOpenOrRecent = await env.DB.prepare(
               `SELECT id FROM signal_history
-               WHERE symbol = ? AND timeframe = ? AND created_at > ?
+               WHERE symbol = ? AND timeframe = ?
+                 AND (status = 'OPEN' OR created_at > ?)
                LIMIT 1`
             )
               .bind(item.symbol, tf, nowSec - cooldownSec)
               .first<{ id: number }>();
 
-            if (!recentSame) {
+            if (!existingOpenOrRecent && (newDir !== prevDir || prevDir === 'NEUTRAL' || !prevRow)) {
               await env.DB.prepare(
                 `INSERT INTO signal_history (
                   symbol, timeframe, action, score, price, reasons,
@@ -1159,6 +1157,30 @@ export default {
                 item.price,
                 item.summaryReasons || []
               );
+              alerts += 1;
+            } else if (!existingOpenOrRecent && newDir === prevDir) {
+              // Self-heal: signal stayed active in signals_latest while missing from signal_history
+              await env.DB.prepare(
+                `INSERT INTO signal_history (
+                  symbol, timeframe, action, score, price, reasons,
+                  sl_price, tp1_price, tp2_price, position_size_usd,
+                  current_price, status, return_pct, pnl_usd, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1000, ?, 'OPEN', -0.2, -2.0, ?)`
+              )
+                .bind(
+                  item.symbol,
+                  tf,
+                  item.action,
+                  item.score,
+                  item.price,
+                  JSON.stringify(item.summaryReasons || []),
+                  item.slPrice ?? null,
+                  item.tp1Price ?? null,
+                  item.tp2Price ?? null,
+                  item.price,
+                  nowSec
+                )
+                .run();
               alerts += 1;
             }
           }
